@@ -1,150 +1,218 @@
 """
-CRSS: Cardiometabolic Risk & Hospital Stay Stratifier (Streamlit dashboard)
-A planning calculator. The length-of-stay values are ILLUSTRATIVE ASSUMPTIONS,
-not clinical evidence, and the tool is not medical advice.
-Run locally:  streamlit run app.py
+CardioMetabolic LOS Engine: length-of-stay calculator for cardiac cath lab planning.
+
+Enter procedure type, age, diabetes, cardiac history and BMI to get an expected
+length of stay as a RANGE (low, base, high) and the bed days a group would need.
+Every number is labelled "published", "direction only" or "assumption".
+This is a planning tool, not medical advice.   Run locally:  streamlit run app.py
 """
 
-import numpy as np
 import pandas as pd
-import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
-from clinical_bmi_engine import CARDIAC_HISTORY_EXTRA_DAYS, TIERS, calculate_bmi, classify_bmi
+from los_engine import (AGE_BANDS, BMI_PRESETS, CARDIAC_HISTORY, DIABETES, NEUTRAL, ORIGINAL,
+                        ORIGINAL_INTERACTION, PROCEDURES, PUBLISHED_PCI, TIER_NAMES, Assumptions,
+                        Patient, age_band, calculate_bmi, classify_bmi, estimate_cohort,
+                        estimate_los, expected_los_for_mix)
 
-st.set_page_config(page_title="CRSS: BMI and Hospital Stay Planner", page_icon="🫀", layout="wide")
+st.set_page_config(page_title="CardioMetabolic LOS Engine", page_icon="🫀", layout="wide")
+TEAL, AMBER, GREY = "#2a9d8f", "#e9c46a", "#8d99ae"
+PROCS = list(PROCEDURES)
+AGES = list(AGE_BANDS)
 
-TIER_NAMES = [t.name for t in TIERS]
-TEAL = "#2a9d8f"
+st.title("🫀 CardioMetabolic LOS Engine")
+st.warning("**Planning tool, not clinical advice.** Only some LOS values come from published data. "
+           "The rest are labelled *direction only* or *assumption*. Replace them with your own "
+           "unit's data before real use. No patient data is used.")
 
-st.title("🫀 Cardiometabolic Risk & Hospital Stay Stratifier")
-st.warning("**Planning tool, not clinical advice.** The length-of-stay (LOS) values are illustrative "
-           "assumptions, not published effect sizes. Replace them with your own hospital's data "
-           "before real use. No patient data is used.")
+# ---------------------------------------------------------------- sidebar: assumptions
+st.sidebar.header("Assumptions")
+preset = st.sidebar.radio(
+    "BMI effect on LOS", list(BMI_PRESETS), index=0,
+    help="Published PCI studies do not show longer stays at higher BMI, so the default applies "
+         "no BMI effect.")
+if preset == ORIGINAL:
+    st.sidebar.error("These are the project's original assumptions. The published PCI studies "
+                     "found point the other way, so treat them as a what-if only.")
+elif preset == PUBLISHED_PCI:
+    st.sidebar.info("Shorter stay for BMI 25 or more, from a CTO-PCI registry. Observational data.")
 
-# ---------- Sidebar: editable assumptions ----------
-st.sidebar.header("Planning assumptions")
-st.sidebar.caption("Change these to test 'what if' scenarios.")
-uplift = {}
-for t in TIERS:
-    uplift[t.name] = st.sidebar.number_input(
-        f"{t.name}: extra days", min_value=0.0, max_value=15.0, value=float(t.los_uplift_days),
-        step=0.1, key=f"u_{t.name}")
-cardiac_days = st.sidebar.number_input(
-    "Extra days: BMI 30+ with cardiac history", min_value=0.0, max_value=10.0,
-    value=float(CARDIAC_HISTORY_EXTRA_DAYS), step=0.1)
+with st.sidebar.expander("Edit base values (days)"):
+    st.caption("Low and high keep their spread around the base you set.")
+    procs = {name: p.with_base(st.number_input(f"{name}: baseline", 0.0, 30.0, float(p.base), 0.1,
+                                               key=f"proc_{name}"))
+             for name, p in PROCEDURES.items()}
+    ages = {name: p.with_base(st.number_input(f"Age {name}", -2.0, 10.0, float(p.base), 0.1,
+                                              key=f"age_{name}"))
+            for name, p in AGE_BANDS.items() if name != "Under 65"}
+    ages["Under 65"] = AGE_BANDS["Under 65"]
+    dm = DIABETES.with_base(st.number_input("Diabetes", -2.0, 10.0, float(DIABETES.base), 0.1, key="dm"))
+    ch = CARDIAC_HISTORY.with_base(st.number_input("Prior cardiac history", -2.0, 10.0,
+                                                   float(CARDIAC_HISTORY.base), 0.1, key="ch"))
+    bmi_terms = {n: p.with_base(st.number_input(f"BMI {n}", -5.0, 15.0, float(p.base), 0.1,
+                                                key=f"bmi_{preset}_{n}"))
+                 for n, p in BMI_PRESETS[preset].items()}
 
+A = Assumptions(procedures=procs, age_bands=ages, diabetes=dm, cardiac_history=ch,
+                bmi_preset=preset, bmi_terms=bmi_terms)
 
-def extra_days(bmi, cardiac):
-    tier = classify_bmi(bmi)
-    days = uplift[tier.name]
-    if cardiac and bmi >= 30.0:
-        days += cardiac_days
-    return tier, days
+tab1, tab2, tab3, tab4 = st.tabs(["Patient calculator", "Scenario planner", "Upload a cohort",
+                                  "Evidence and method"])
 
-
-tab1, tab2, tab3, tab4 = st.tabs(["Patient calculator", "Scenario planner", "Upload a cohort", "Tiers and method"])
-
-# ---------- Tab 1: single patient ----------
+# ---------------------------------------------------------------- tab 1: one patient
 with tab1:
     c1, c2, c3 = st.columns(3)
-    weight = c1.number_input("Weight (kg)", 10.0, 500.0, 85.0, 0.5)
-    height = c2.number_input("Height (cm)", 50.0, 250.0, 170.0, 0.5)
-    cardiac = c3.checkbox("History of cardiac disease")
+    proc = c1.selectbox("Procedure", PROCS)
+    age = c2.number_input("Age (years)", 18, 110, 62, 1)
+    c3.write("")
+    dm_flag = c3.checkbox("Diabetes")
+    ch_flag = c3.checkbox("Prior cardiac history")
+    w1, w2 = st.columns(2)
+    weight = w1.number_input("Weight (kg)", 10.0, 500.0, 85.0, 0.5)
+    height = w2.number_input("Height (cm)", 50.0, 250.0, 170.0, 0.5)
     bmi = calculate_bmi(weight, height)
-    tier, days = extra_days(bmi, cardiac)
+    res = estimate_los(Patient(proc, float(age), dm_flag, ch_flag, bmi), A)
+
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("BMI (kg/m²)", f"{bmi:.1f}")
-    m2.metric("WHO category", tier.name)
-    m3.metric("Resource priority", tier.priority)
-    m4.metric("Assumed extra LOS", f"+{days:.1f} days")
-    pathway = tier.pathway
-    if cardiac and bmi >= 30.0:
-        pathway += " plus targeted heart failure and vascular monitoring"
-    st.info(f"**Suggested pathway:** {pathway}")
-    st.caption(f"Reason for the tier: {tier.reason}.")
+    m1.metric("Expected LOS", f"{res['base']:.1f} days", help="Base case.")
+    m2.metric("Range", f"{res['low']:.1f} to {res['high']:.1f} days")
+    m3.metric("BMI", f"{bmi:.1f}", res["bmi_category"], delta_color="off")
+    m4.metric("Age band", res["age_band"])
 
-# ---------- Tab 2: scenario planner ----------
+    rows = pd.DataFrame(res["breakdown"])
+    fig = go.Figure(go.Bar(x=rows["Factor"], y=rows["Base"],
+                           marker_color=[TEAL if e == "published" else AMBER if e == "direction only"
+                                         else GREY for e in rows["Evidence"]],
+                           text=[f"{v:+.1f}" for v in rows["Base"]], textposition="outside"))
+    fig.update_layout(title="Where the expected stay comes from (days, base case)",
+                      yaxis_title="Days", xaxis_title=None, height=340)
+    st.plotly_chart(fig, width="stretch")
+    st.caption("Bar colour: teal = published figure, amber = direction supported but size assumed, "
+               "grey = assumption.")
+    st.dataframe(rows, hide_index=True, width="stretch")
+
+# ---------------------------------------------------------------- tab 2: scenario planner
 with tab2:
-    st.write("Estimate how many extra bed days a group of admissions could add, "
-             "using the assumptions in the sidebar.")
-    s1, s2 = st.columns([1, 2])
-    admissions = s1.number_input("Admissions per month", 10, 5000, 200, 10)
-    cardiac_share = s1.slider("Share with cardiac history (BMI 30+)", 0, 100, 30, 5,
-                              help="Applied to patients in the three obesity classes.")
-    s2.write("**Mix of BMI categories** (illustrative defaults; edit to match your unit):")
-    defaults = [3, 27, 33, 20, 11, 6]
-    cols = s2.columns(len(TIERS))
-    mix = [cols[i].number_input(TIER_NAMES[i], 0, 100, defaults[i], key=f"mix_{i}")
-           for i in range(len(TIERS))]
-    total_mix = sum(mix)
-    if total_mix == 0:
-        st.error("Enter at least one category with a share above zero.")
+    st.write("Estimate the bed days a unit's case mix needs. Shares are normalised, so they do not "
+             "have to add up to 100.")
+    s1, s2, s3 = st.columns([1, 1, 2])
+    admissions = s1.number_input("Cath lab admissions per month", 10, 5000, 200, 10)
+    stemi_pct = s1.slider("Primary PCI (STEMI), % of admissions", 0, 100, 25, 5)
+    dm_pct = s1.slider("With diabetes, %", 0, 100, 40, 5)
+    ch_pct = s1.slider("With prior cardiac history, %", 0, 100, 30, 5)
+    s2.write("**Age mix**")
+    age_mix = [s2.number_input(a, 0, 100, d, key=f"agemix_{a}") for a, d in zip(AGES, [50, 30, 20])]
+    s3.write("**BMI mix** (illustrative defaults)")
+    cols = s3.columns(len(TIER_NAMES))
+    bmi_mix = [cols[i].number_input(TIER_NAMES[i], 0, 100, d, key=f"bmimix_{i}")
+               for i, d in enumerate([3, 27, 33, 20, 11, 6])]
+    if sum(age_mix) == 0 or sum(bmi_mix) == 0:
+        st.error("Each mix needs at least one category above zero.")
     else:
-        rows = []
-        for t, share in zip(TIERS, mix):
-            patients = admissions * share / total_mix
-            obese = t.lower >= 30.0
-            base = patients * uplift[t.name]
-            card = patients * (cardiac_share / 100) * cardiac_days if obese else 0.0
-            rows.append({"Category": t.name, "Share %": round(100 * share / total_mix, 1),
-                         "Patients": round(patients, 1), "Extra bed days": round(base + card, 1)})
-        scen = pd.DataFrame(rows)
-        total = scen["Extra bed days"].sum()
-        k1, k2, k3 = st.columns(3)
-        k1.metric("Extra bed days per month", f"{total:,.0f}")
-        k2.metric("Per admission", f"{total / admissions:.2f} days")
-        k3.metric("Average extra beds occupied", f"{total / 30:.1f}",
-                  help="Extra bed days divided by 30 days.")
-        fig = px.bar(scen, x="Category", y="Extra bed days", text="Extra bed days",
-                     color_discrete_sequence=[TEAL], title="Where the extra bed days come from")
-        fig.update_traces(texttemplate="%{text:.0f}")
-        fig.update_layout(xaxis_title=None, xaxis_categoryorder="array", xaxis_categoryarray=TIER_NAMES)
+        shares = {"procedure": {PROCS[0]: 1 - stemi_pct / 100, PROCS[1]: stemi_pct / 100},
+                  "age": {a: v / sum(age_mix) for a, v in zip(AGES, age_mix)},
+                  "bmi": {n: v / sum(bmi_mix) for n, v in zip(TIER_NAMES, bmi_mix)}}
+        low, base, high = expected_los_for_mix(shares, dm_pct / 100, ch_pct / 100, A)
+        proc_only = [sum(shares["procedure"][n] * getattr(A.procedures[n], k) for n in PROCS)
+                     for k in ("low", "base", "high")]
+        beds = [admissions * v / 30 for v in (low, base, high)]
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Expected LOS per admission", f"{base:.2f} days", f"range {low:.2f} to {high:.2f}",
+                  delta_color="off")
+        k2.metric("Bed days per month", f"{admissions * base:,.0f}",
+                  f"range {admissions * low:,.0f} to {admissions * high:,.0f}", delta_color="off")
+        k3.metric("Average beds occupied", f"{beds[1]:.1f}", f"range {beds[0]:.1f} to {beds[2]:.1f}",
+                  delta_color="off", help="Bed days divided by 30.")
+        k4.metric("Extra bed days from age, diabetes, cardiac history, BMI",
+                  f"{admissions * (base - proc_only[1]):,.0f}",
+                  help="Bed days above what the procedure mix alone would need (base case).")
+        fig = go.Figure(go.Bar(x=["Low", "Base", "High"], y=[admissions * v for v in (low, base, high)],
+                               marker_color=[GREY, TEAL, GREY],
+                               text=[f"{admissions * v:,.0f}" for v in (low, base, high)],
+                               textposition="outside"))
+        fig.update_layout(title="Bed days per month", yaxis_title="Bed days", height=320)
         st.plotly_chart(fig, width="stretch")
-        st.dataframe(scen, hide_index=True, width="stretch")
+        st.caption("Uses averages across the mix and assumes the factors are independent.")
 
-# ---------- Tab 3: upload ----------
+# ---------------------------------------------------------------- tab 3: upload
 with tab3:
-    st.write("Upload a CSV with two columns: `bmi` and `cardiac_history` (0 or 1). "
-             "Use anonymised or simulated data only.")
-    template = pd.DataFrame({"bmi": [22.4, 27.1, 31.0, 36.5, 41.2],
-                             "cardiac_history": [0, 0, 1, 1, 1]})
-    st.download_button("Download a template", template.to_csv(index=False),
-                       "cohort_template.csv", "text/csv")
+    st.write("Upload a CSV with columns `procedure`, `age`, `diabetes`, `cardiac_history`, `bmi`. "
+             "Procedure must be `Elective PCI` or `Primary PCI (STEMI)`; diabetes and cardiac_history "
+             "are 0/1 (or yes/no). **Use anonymised or simulated data only.**")
+    template = pd.DataFrame({"procedure": ["Elective PCI", "Primary PCI (STEMI)", "Elective PCI"],
+                             "age": [58, 71, 79], "diabetes": [0, 1, 1],
+                             "cardiac_history": [0, 1, 0], "bmi": [26.1, 33.4, 24.0]})
+    st.download_button("Download a template", template.to_csv(index=False), "cohort_template.csv", "text/csv")
+    period = st.number_input("Period covered by the file (days)", 1, 365, 30, 1)
     up = st.file_uploader("Cohort CSV", type="csv")
     if up is not None:
         try:
-            data = pd.read_csv(up)
-            data["bmi"] = pd.to_numeric(data["bmi"])
-            data["cardiac_history"] = data["cardiac_history"].astype(int)
-            results = [extra_days(b, bool(c)) for b, c in zip(data["bmi"], data["cardiac_history"])]
-            data["WHO category"] = [r[0].name for r in results]
-            data["Assumed extra days"] = [round(r[1], 1) for r in results]
-            u1, u2, u3 = st.columns(3)
-            u1.metric("Patients", len(data))
-            u2.metric("Extra bed days", f"{data['Assumed extra days'].sum():.1f}")
-            u3.metric("Per patient", f"{data['Assumed extra days'].mean():.2f}")
-            by_tier = data.groupby("WHO category").agg(
-                Patients=("bmi", "size"), Extra_bed_days=("Assumed extra days", "sum")).reset_index()
-            st.dataframe(by_tier, hide_index=True, width="stretch")
-            st.dataframe(data, hide_index=True, width="stretch")
-        except Exception as exc:  # shows a friendly message for bad files
+            df = pd.read_csv(up)
+            df.columns = [c.strip().lower() for c in df.columns]
+            missing = [c for c in template.columns if c not in df.columns]
+            if missing:
+                raise ValueError(f"Missing column(s): {', '.join(missing)}.")
+            truthy = {"1": True, "0": False, "yes": True, "no": False, "true": True, "false": False}
+            patients, problems = [], []
+            for i, r in df.iterrows():
+                try:
+                    flags = [truthy[str(r[c]).strip().lower().removesuffix(".0")]
+                             for c in ("diabetes", "cardiac_history")]
+                    p = Patient(str(r["procedure"]).strip(), float(r["age"]), flags[0], flags[1], float(r["bmi"]))
+                    estimate_los(p, A)
+                    patients.append(p)
+                except Exception as exc:
+                    problems.append(f"Row {i + 2}: {exc}")
+            if problems:
+                st.warning(f"{len(problems)} row(s) skipped. First issues: " + " | ".join(problems[:5]))
+            if patients:
+                s = estimate_cohort(patients, A, period)
+                u1, u2, u3, u4 = st.columns(4)
+                u1.metric("Patients used", s["patients"])
+                u2.metric("Bed days", f"{s['bed_days_base']:.0f}",
+                          f"range {s['bed_days_low']:.0f} to {s['bed_days_high']:.0f}", delta_color="off")
+                u3.metric("Mean LOS", f"{s['mean_los_base']:.2f} days")
+                u4.metric("Average beds occupied", f"{s['beds_occupied_base']:.1f}",
+                          f"range {s['beds_occupied_low']:.1f} to {s['beds_occupied_high']:.1f}",
+                          delta_color="off")
+                detail = pd.DataFrame([
+                    {"procedure": p.procedure, "age": p.age, "bmi": p.bmi,
+                     "expected_LOS_low": (r := estimate_los(p, A))["low"],
+                     "expected_LOS_base": r["base"], "expected_LOS_high": r["high"]} for p in patients])
+                by_proc = detail.groupby("procedure").agg(
+                    Patients=("age", "size"), Mean_LOS_base=("expected_LOS_base", "mean"),
+                    Bed_days_base=("expected_LOS_base", "sum")).round(2).reset_index()
+                st.dataframe(by_proc, hide_index=True, width="stretch")
+                st.dataframe(detail, hide_index=True, width="stretch")
+                st.caption("These are the engine's estimates from the assumptions. They are not compared with actual stays.")
+        except Exception as exc:
             st.error(f"Could not read the file. Check the columns and values. ({exc})")
 
-# ---------- Tab 4: tiers ----------
+# ---------------------------------------------------------------- tab 4: evidence
 with tab4:
-    table = pd.DataFrame({
-        "WHO category": [t.name for t in TIERS],
-        "BMI from": [t.lower for t in TIERS],
-        "BMI below": [None if t.upper == float("inf") else t.upper for t in TIERS],
-        "Priority": [t.priority for t in TIERS],
-        "Assumed extra days": [uplift[t.name] for t in TIERS],
-        "Suggested pathway": [t.pathway for t in TIERS],
-    })
-    st.dataframe(table, hide_index=True, width="stretch")
+    st.subheader("How the calculation works")
+    st.markdown("**Expected LOS = baseline for the procedure + age + diabetes + cardiac history + BMI**, "
+                "floored at zero. Each term has a low, base and high value, so the result is a range.")
+    table = [{"Term": f"Baseline: {n}", "Low": p.low, "Base": p.base, "High": p.high,
+              "Evidence": p.evidence, "Source or note": p.source} for n, p in PROCEDURES.items()]
+    table += [{"Term": f"Age: {n}", "Low": p.low, "Base": p.base, "High": p.high,
+               "Evidence": p.evidence, "Source or note": p.source} for n, p in AGE_BANDS.items()]
+    table += [{"Term": "Diabetes", "Low": DIABETES.low, "Base": DIABETES.base, "High": DIABETES.high,
+               "Evidence": DIABETES.evidence, "Source or note": DIABETES.source},
+              {"Term": "Prior cardiac history", "Low": CARDIAC_HISTORY.low, "Base": CARDIAC_HISTORY.base,
+               "High": CARDIAC_HISTORY.high, "Evidence": CARDIAC_HISTORY.evidence,
+               "Source or note": CARDIAC_HISTORY.source},
+              {"Term": "BMI: Overweight or obese (published preset)", "Low": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].low,
+               "Base": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].base,
+               "High": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].high,
+               "Evidence": "published", "Source or note": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].source}]
+    st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
     st.markdown(
-        "- BMI categories follow the [WHO adult classification]"
-        "(https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight).\n"
-        "- Each tier includes its lower limit and excludes its upper limit, so there are no gaps.\n"
-        "- LOS values are **assumptions** and can be edited in the sidebar.\n"
-        "- This is a planning calculator, not a prediction model. It has not been tested on real outcomes.")
+        "**About BMI.** Published studies of PCI report the same or shorter stays at higher BMI "
+        "(the obesity paradox), so the default applies no BMI effect. The project's original tier "
+        "assumptions are kept as a what-if option only.\n\n"
+        "**Limits.** Evidence is mostly US and registry data, so it may not match your hospital. "
+        "Studies support the direction of the age, diabetes and cardiac-history effects but not "
+        "their size in days. The tool is not calibrated on real stays: to use it for real planning, "
+        "compare its estimates with your own LOS data.")
