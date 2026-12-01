@@ -1,78 +1,90 @@
-# Cardiometabolic Risk & Hospital Stay Stratifier (CRSS)
+# CardioMetabolic LOS Engine
 
 **Live dashboard:** [Open the interactive planner](https://cardiometabolic-los-engine-2j65k5attv9hmqj22xofdw.streamlit.app/)
 
-> **Please read first:** This is a **portfolio and learning project**, not a validated clinical tool and not medical advice. The length-of-stay (LOS) values are **illustrative planning assumptions**, not published effect sizes. The relationship between BMI and outcomes after cardiac procedures is complex and varies between studies, so replace these numbers with your own hospital's LOS data before using the logic for any real planning.
+> **Please read first:** This is a **portfolio and learning project**, not a validated clinical tool and not medical advice. Only some length-of-stay (LOS) values come from published data. Every number is labelled **published**, **direction only** or **assumption**, so you can see how well it is supported. Replace the assumptions with your own unit's LOS data before using the logic for real planning.
+
+## The problem
+Cath lab and bed managers need to estimate how many bed days a mix of patients will use. A single average hides the uncertainty and hides which inputs are solid and which are guesses. This tool gives an expected LOS as a **range** (low, base, high), shows where each number comes from, and lets you change the assumptions.
 
 ## What it does
-A small rule-based Python tool for inpatient and cath lab capacity discussions:
-1. Calculates BMI from weight and height.
-2. Classifies BMI using the [WHO adult categories](https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight).
-3. Attaches a **planning assumption** (extra bed days, priority, suggested pathway) to each category.
-4. Runs "what if" scenarios: given a cohort of patients, how many extra bed days would these assumptions add?
+1. Calculates BMI and classifies it with the [WHO adult categories](https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight).
+2. Estimates LOS for one patient from procedure type, age band, diabetes, prior cardiac history and BMI.
+3. Adds up a group of patients (or a case mix) into total bed days and the average number of beds occupied.
+4. Lets you edit every assumption and compare three BMI presets.
 
-## Why I built it
-In the cath lab I see how patient factors affect planning: access-site choice, recovery, and bed demand. This project turns that conversation into code that a nurse manager or bed coordinator can adjust and test.
+**LOS = baseline for the procedure + age + diabetes + cardiac history + BMI**, floored at zero days. Each term has a low, base and high value.
 
-## BMI tiers and planning assumptions
-| BMI (kg/m²) | WHO category | Priority | Assumed extra LOS | Suggested pathway |
-|---|---|---|---|---|
-| below 18.5 | Underweight | Moderate | +1.2 days | Clinical nutrition assessment and frailty screening |
-| 18.5 to 24.9 | Normal weight | Routine | Baseline | Standard clinical care and discharge protocol |
-| 25.0 to 29.9 | Overweight | Low-Moderate | +0.5 days | Preventive lifestyle counselling and outpatient follow-up |
-| 30.0 to 34.9 | Obesity Class I | High | +1.5 days | Pre-cath-lab vascular assessment and early ambulation protocol |
-| 35.0 to 39.9 | Obesity Class II | Critical | +2.3 days | Enhanced recovery pathway and VTE prophylaxis review |
-| 40.0 and above | Obesity Class III | Urgent | +3.8 days | Multidisciplinary care team (cardiology, bariatric, ICU liaison) |
+## Evidence labels
+| Label | Meaning |
+|---|---|
+| published | A published figure is used and the source is named in the code and the dashboard |
+| direction only | Studies support the direction of the effect, but the size in days is an assumption |
+| assumption | No published figure was used; replace it with your unit's data |
 
-Patients with a BMI of 30 or more **and** cardiac history get an extra **+1.0 day** (also an assumption). All values live in one table at the top of `clinical_bmi_engine.py` (`TIERS`), so they are easy to change.
+## A finding worth noting: BMI
+The first version of this project assumed that higher BMI means a longer stay. The published PCI studies found in this work point the other way (an "obesity paradox" in observational data). So the default BMI setting applies **no BMI effect**, and the sidebar offers three presets:
+- **Neutral (no BMI effect):** default.
+- **Published PCI pattern:** a shorter stay for BMI 25 or more, from a CTO-PCI registry. Observational data, not proof of cause.
+- **Original tier assumptions:** the project's first guesses, kept as a what-if only and flagged in the dashboard as not evidence-based.
 
 ## Example output
 ```text
-Patient: 105 kg, 172 cm, cardiac history
-BMI: 35.49 (Obesity Class II, Critical priority)
-LOS uplift: +3.3 days (includes +1.0 day for cardiac history)
+Patient: Primary PCI (STEMI), age 71, diabetes, prior cardiac history, BMI 33.4
+Expected LOS: 4.4 days (range 2.5 to 5.9)
+  Baseline: Primary PCI (STEMI)    +3.6  [published]
+  Age: 65 to 74                    +0.2  [direction only]
+  BMI: Obesity Class I             +0.0  [assumption]
+  Diabetes                         +0.3  [direction only]
+  Prior cardiac history            +0.3  [direction only]
 
-Scenario: 8 example patients
-extra_bed_days: 14.3  |  extra_bed_days_per_patient: 1.79
+Cohort of 6 patients: 16.2 bed days (range 9.2 to 23.4), mean LOS 2.7 days
 ```
 
 ## Interactive dashboard
 `app.py` is a Streamlit dashboard built on the same engine. It has four tabs:
-- **Patient calculator:** enter weight, height, and cardiac history to see the BMI category, priority, assumed extra stay, and suggested pathway.
-- **Scenario planner:** enter monthly admissions and a BMI mix to estimate extra bed days and the average number of extra beds occupied.
-- **Upload a cohort:** upload a CSV with `bmi` and `cardiac_history` columns (anonymised or simulated data only).
-- **Tiers and method:** the category table and how it works.
+- **Patient calculator:** enter procedure, age, diabetes, cardiac history, weight and height to see the expected LOS, its range, and a bar chart of each factor coloured by evidence level.
+- **Scenario planner:** enter monthly admissions and a case mix to estimate bed days and the average number of beds occupied.
+- **Upload a cohort:** upload a CSV (a template can be downloaded in the app). Use anonymised or simulated data only.
+- **Evidence and method:** the sources behind each number and how the calculation works.
 
-The length-of-stay assumptions can be edited in the sidebar to test "what if" scenarios. Run it locally with:
+Run it locally:
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## How to run
+## How to run the engine and the tests
 ```bash
 git clone https://github.com/yosras-dotcomAi/CardioMetabolic-LOS-Engine.git
 cd CardioMetabolic-LOS-Engine
-python clinical_bmi_engine.py
-```
-Run the tests (21 tests, including every tier boundary):
-```bash
+python los_engine.py
 pip install pytest
 pytest
 ```
+The test suite has 56 tests, including every BMI tier boundary and age band edge.
+
+## Files
+| File | Purpose |
+|---|---|
+| `los_engine.py` | The calculation engine and all assumptions in one place |
+| `app.py` | Streamlit dashboard |
+| `test_engine.py` | Unit tests |
+| `requirements.txt` | Dependencies |
 
 ## Quality notes
-- **Tier boundaries have no gaps.** Each tier includes its lower limit and excludes its upper limit, so values such as 24.95 or 29.95 are classified correctly. The tests check this.
-- **Inputs are validated:** impossible weights and heights raise a clear error.
+- **Tier and age boundaries have no gaps.** Each band includes its lower limit and excludes its upper limit, and the tests check this.
+- **Inputs are validated:** impossible weights, heights and ages raise a clear error.
 - **No real hospital or patient data** is used anywhere. The demo values are invented.
 
 ## Limitations
-- LOS uplifts are assumptions, not evidence.
-- BMI alone does not capture body composition, frailty, or procedure complexity.
-- It is a planning calculator, not a prediction model: it has not been fitted to or tested on real outcomes.
+- Only some values are published figures. Most effect sizes in days are assumptions.
+- Published BMI evidence is observational, so it does not prove cause.
+- The tool is not fitted to or tested against real outcomes.
+- Factors are treated as independent when estimating a case mix.
 
 ## Possible next step
-Fit the tier values to real (approved, anonymised) LOS data, then compare the rule-based estimate with the actual bed days.
+Fit the terms to real (approved, anonymised) LOS data from a unit, then compare the engine's estimate with actual bed days.
 
 ## Author
 **Yosra El Nagar**, Cath Lab Head Nurse moving into Healthcare Data Analytics
