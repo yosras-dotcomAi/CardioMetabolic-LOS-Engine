@@ -1,6 +1,7 @@
 # CardioMetabolic LOS Engine
 
-**Live dashboard:** [Open the interactive planner](https://cardiometabolic-los-engine-2j65k5attv9hmqj22xofdw.streamlit.app/)
+**Live dashboard:** [Open the interactive planner](https://cardiometabolic-los-engine-2j65k5attv9hmqj22xofdw.streamlit.app/)  
+**Slides:** [CardioMetabolic_LOS_Engine.pptx](CardioMetabolic_LOS_Engine.pptx)
 
 > **Please read first:** This is a **portfolio and learning project**, not a validated clinical tool and not medical advice. Only some length-of-stay (LOS) values come from published data. Every number is labelled **published**, **direction only** or **assumption**, so you can see how well it is supported. Replace the assumptions with your own unit's LOS data before using the logic for real planning.
 
@@ -71,6 +72,7 @@ The test suite has 56 tests, including every BMI tier boundary and age band edge
 | `app.py` | Streamlit dashboard |
 | `test_engine.py` | Unit tests |
 | `requirements.txt` | Dependencies |
+| `CardioMetabolic_LOS_Engine.pptx` | Project slides (7 slides) |
 
 ## Quality notes
 - **Tier and age boundaries have no gaps.** Each band includes its lower limit and excludes its upper limit, and the tests check this.
