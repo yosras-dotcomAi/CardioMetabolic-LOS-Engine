@@ -24,9 +24,9 @@ Cath lab and bed managers need to estimate how many bed days a mix of patients w
 | assumption | No published figure was used; replace it with your unit's data |
 
 ## A finding worth noting: BMI
-The first version of this project assumed that higher BMI means a longer stay. The published PCI studies found in this work point the other way (an "obesity paradox" in observational data). So the default BMI setting applies **no BMI effect**, and the sidebar offers three presets:
+The first version of this project assumed that higher BMI means a longer stay. The registry evidence found in this work points the other way (an "obesity paradox" in observational data), so the default BMI setting applies **no BMI effect**. The sidebar offers three presets:
 - **Neutral (no BMI effect):** default.
-- **Published PCI pattern:** a shorter stay for BMI 25 or more, from a CTO-PCI registry. Observational data, not proof of cause.
+- **CTO-PCI registry pattern (extrapolated):** about 0.3 days shorter for BMI 25 or more. It comes from one registry of complex elective cases (PROGRESS-CTO, 8,401 patients: mean stay 1.5 against 1.8 days, SD about 3 days) and is applied here to all PCI, including STEMI. Labelled **direction only**, because the study does not cover that use and the size in days is assumed.
 - **Original tier assumptions:** the project's first guesses, kept as a what-if only and flagged in the dashboard as not evidence-based.
 
 ## Example output
@@ -81,7 +81,7 @@ The test suite has 56 tests, including every BMI tier boundary and age band edge
 
 ## Limitations
 - Only some values are published figures. Most effect sizes in days are assumptions.
-- Published BMI evidence is observational, so it does not prove cause.
+- The BMI evidence is observational and comes from CTO-PCI patients, so it does not prove cause and is extrapolated to other PCI.
 - The tool is not fitted to or tested against real outcomes.
 - Factors are treated as independent when estimating a case mix.
 
