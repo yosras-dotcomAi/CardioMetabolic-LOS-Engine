@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from los_engine import (AGE_BANDS, BMI_PRESETS, CARDIAC_HISTORY, DIABETES, NEUTRAL, ORIGINAL,
-                        ORIGINAL_INTERACTION, PROCEDURES, PUBLISHED_PCI, TIER_NAMES, Assumptions,
+                        ORIGINAL_INTERACTION, PROCEDURES, CTO_REGISTRY, TIER_NAMES, Assumptions,
                         Patient, age_band, calculate_bmi, classify_bmi, estimate_cohort,
                         estimate_los, expected_los_for_mix)
 
@@ -30,13 +30,14 @@ st.warning("**Planning tool, not clinical advice.** Only some LOS values come fr
 st.sidebar.header("Assumptions")
 preset = st.sidebar.radio(
     "BMI effect on LOS", list(BMI_PRESETS), index=0,
-    help="Published PCI studies do not show longer stays at higher BMI, so the default applies "
+    help="The registry data found do not show longer stays at higher BMI, so the default applies "
          "no BMI effect.")
 if preset == ORIGINAL:
     st.sidebar.error("These are the project's original assumptions. The published PCI studies "
                      "found point the other way, so treat them as a what-if only.")
-elif preset == PUBLISHED_PCI:
-    st.sidebar.info("Shorter stay for BMI 25 or more, from a CTO-PCI registry. Observational data.")
+elif preset == CTO_REGISTRY:
+    st.sidebar.info("Shorter stay for BMI 25 or more, taken from a CTO-PCI registry and applied to all "
+                    "PCI as an extrapolation. Observational data, direction only.")
 
 with st.sidebar.expander("Edit base values (days)"):
     st.caption("Low and high keep their spread around the base you set.")
@@ -203,15 +204,16 @@ with tab4:
               {"Term": "Prior cardiac history", "Low": CARDIAC_HISTORY.low, "Base": CARDIAC_HISTORY.base,
                "High": CARDIAC_HISTORY.high, "Evidence": CARDIAC_HISTORY.evidence,
                "Source or note": CARDIAC_HISTORY.source},
-              {"Term": "BMI: Overweight or obese (published preset)", "Low": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].low,
-               "Base": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].base,
-               "High": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].high,
-               "Evidence": "published", "Source or note": BMI_PRESETS[PUBLISHED_PCI]["Overweight"].source}]
+              {"Term": "BMI: Overweight or obese (CTO-registry preset)", "Low": BMI_PRESETS[CTO_REGISTRY]["Overweight"].low,
+               "Base": BMI_PRESETS[CTO_REGISTRY]["Overweight"].base,
+               "High": BMI_PRESETS[CTO_REGISTRY]["Overweight"].high,
+               "Evidence": BMI_PRESETS[CTO_REGISTRY]["Overweight"].evidence, "Source or note": BMI_PRESETS[CTO_REGISTRY]["Overweight"].source}]
     st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
     st.markdown(
-        "**About BMI.** Published studies of PCI report the same or shorter stays at higher BMI "
-        "(the obesity paradox), so the default applies no BMI effect. The project's original tier "
-        "assumptions are kept as a what-if option only.\n\n"
+        "**About BMI.** A large CTO-PCI registry (PROGRESS-CTO) reported slightly shorter stays at higher "
+        "BMI (the obesity paradox). That is one registry of complex elective cases, so the default "
+        "applies no BMI effect and the registry pattern is an optional extrapolation. The project's "
+        "original tier assumptions are kept as a what-if option only.\n\n"
         "**Limits.** Evidence is mostly US and registry data, so it may not match your hospital. "
         "Studies support the direction of the age, diabetes and cardiac-history effects but not "
         "their size in days. The tool is not calibrated on real stays: to use it for real planning, "
