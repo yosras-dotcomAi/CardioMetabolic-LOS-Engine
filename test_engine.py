@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from los_engine import (AGE_BANDS, BMI_PRESETS, NEUTRAL, ORIGINAL, PROCEDURES, PUBLISHED_PCI,
+from los_engine import (AGE_BANDS, BMI_PRESETS, NEUTRAL, ORIGINAL, PROCEDURES, CTO_REGISTRY,
                         TIER_NAMES, TIERS, Assumptions, Patient, age_band, calculate_bmi,
                         classify_bmi, estimate_cohort, estimate_los, expected_los_for_mix)
 
@@ -89,9 +89,9 @@ def test_range_is_ordered(proc, preset):
 
 
 def test_los_never_negative():
-    a = Assumptions.with_preset(PUBLISHED_PCI)
+    a = Assumptions.with_preset(CTO_REGISTRY)
     a = Assumptions(procedures={ELECTIVE: PROCEDURES[ELECTIVE].with_base(0.1), STEMI: PROCEDURES[STEMI]},
-                    bmi_preset=PUBLISHED_PCI, bmi_terms=a.bmi_terms)
+                    bmi_preset=CTO_REGISTRY, bmi_terms=a.bmi_terms)
     r = estimate_los(Patient(ELECTIVE, 40, False, False, 35.0), a)
     assert r["low"] >= 0 and r["base"] >= 0
 
@@ -102,8 +102,8 @@ def test_neutral_preset_has_no_bmi_effect():
     assert lo == hi
 
 
-def test_published_preset_shortens_stay_for_overweight_but_not_normal():
-    a = Assumptions.with_preset(PUBLISHED_PCI)
+def test_cto_registry_preset_shortens_stay_for_overweight_but_not_normal():
+    a = Assumptions.with_preset(CTO_REGISTRY)
     normal = estimate_los(Patient(STEMI, 55, False, False, 22.0), a)["base"]
     obese = estimate_los(Patient(STEMI, 55, False, False, 33.0), a)["base"]
     assert round(normal - obese, 2) == 0.3
@@ -191,3 +191,9 @@ def test_mix_shares_must_sum_to_one():
 def test_mix_share_bounds(d, c):
     with pytest.raises(ValueError):
         expected_los_for_mix(_mix(), d, c)
+
+
+def test_cto_registry_preset_is_labelled_direction_only():
+    # The registry covers CTO-PCI only, so applying it to all PCI must not be labelled "published".
+    for name in ("Overweight", "Obesity Class I", "Obesity Class III"):
+        assert BMI_PRESETS[CTO_REGISTRY][name].evidence == "direction only"
