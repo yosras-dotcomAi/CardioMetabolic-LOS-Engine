@@ -102,14 +102,16 @@ CARDIAC_HISTORY = Param(0.0, 0.3, 0.8, DIRECTION,
 
 # BMI presets: the evidence on BMI and LOS after PCI does not support "higher BMI = longer stay".
 NEUTRAL = "Neutral (no BMI effect)"
-PUBLISHED_PCI = "Published PCI pattern (obesity paradox)"
+CTO_REGISTRY = "CTO-PCI registry pattern (extrapolated)"
 ORIGINAL = "Original tier assumptions (not evidence-based)"
 
 _zero = Param(0.0, 0.0, 0.0, ASSUMPTION, "No BMI effect applied.")
 _pub_src = ("PROGRESS-CTO registry (8,401 CTO-PCI patients): mean stay 1.5 days in overweight "
-            "or obese patients against 1.8 days with normal BMI. A national inpatient sample "
-            "study reported larger reductions. Observational data, so not proof of cause.")
-_pub = Param(-0.5, -0.3, 0.0, PUBLISHED, _pub_src)
+            "or obese patients against 1.8 days with normal BMI. That is one registry of complex "
+            "elective cases, applied here to all PCI including STEMI, which the study does not "
+            "cover, so it is direction only. A national inpatient sample study reported larger "
+            "reductions. Observational data, so not proof of cause.")
+_pub = Param(-0.5, -0.3, 0.0, DIRECTION, _pub_src)
 _orig_days = {"Underweight": 1.2, "Normal weight": 0.0, "Overweight": 0.5,
               "Obesity Class I": 1.5, "Obesity Class II": 2.3, "Obesity Class III": 3.8}
 _orig_src = ("The original tier assumptions of this project. They are NOT supported by the "
@@ -117,7 +119,7 @@ _orig_src = ("The original tier assumptions of this project. They are NOT suppor
 
 BMI_PRESETS: Dict[str, Dict[str, Param]] = {
     NEUTRAL: {n: _zero for n in TIER_NAMES},
-    PUBLISHED_PCI: {"Underweight": _zero, "Normal weight": _zero,
+    CTO_REGISTRY: {"Underweight": _zero, "Normal weight": _zero,
                     **{n: _pub for n in TIER_NAMES[2:]}},
     ORIGINAL: {n: Param(d * 0.5, d, d * 1.5, ASSUMPTION, _orig_src) for n, d in _orig_days.items()},
 }
