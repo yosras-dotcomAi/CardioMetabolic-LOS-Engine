@@ -26,7 +26,7 @@ Cath lab and bed managers need to estimate how many bed days a mix of patients w
 ## A finding worth noting: BMI
 The first version of this project assumed that higher BMI means a longer stay. The registry evidence found in this work points the other way (an "obesity paradox" in observational data), so the default BMI setting applies **no BMI effect**. The sidebar offers three presets:
 - **Neutral (no BMI effect):** default.
-- **CTO-PCI registry pattern (extrapolated):** about 0.3 days shorter for BMI 25 or more. It comes from one registry of complex elective cases (PROGRESS-CTO, 8,401 patients: mean stay 1.5 against 1.8 days,) and is applied here to all PCI, including STEMI. Labelled **direction only**, because the study does not cover that use and the size in days is assumed.
+- **CTO-PCI registry pattern (extrapolated):** about 0.3 days shorter for BMI 25 or more. It comes from one registry of complex elective cases (PROGRESS-CTO, 8,401 patients: mean stay 1.5 against 1.8 days) and is applied here to all PCI, including STEMI. Labelled **direction only**, because the study does not cover that use and the size in days is assumed.
 - **Original tier assumptions:** the project's first guesses, kept as a what-if only and flagged in the dashboard as not evidence-based.
 
 ## Example output
