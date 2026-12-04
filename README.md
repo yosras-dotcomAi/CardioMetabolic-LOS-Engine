@@ -63,7 +63,7 @@ python los_engine.py
 pip install pytest
 pytest
 ```
-The test suite has 56 tests, including every BMI tier boundary and age band edge.
+The test suite has 57 tests, including every BMI tier boundary and age band edge.
 
 ## Files
 | File | Purpose |
