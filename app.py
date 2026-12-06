@@ -13,8 +13,9 @@ import streamlit as st
 
 from los_engine import (AGE_BANDS, BMI_PRESETS, CARDIAC_HISTORY, DIABETES, NEUTRAL, ORIGINAL,
                         ORIGINAL_INTERACTION, PROCEDURES, CTO_REGISTRY, TIER_NAMES, Assumptions,
-                        Patient, age_band, calculate_bmi, classify_bmi, estimate_cohort,
-                        estimate_los, expected_los_for_mix)
+                        Patient, age_band, calculate_bmi, classify_bmi, compare_with_actual,
+                        estimate_cohort, estimate_los, expected_los_for_mix)
+from cohort_io import parse_cohort
 
 st.set_page_config(page_title="CardioMetabolic LOS Engine", page_icon="🫀", layout="wide")
 TEAL, AMBER, GREY = "#2a9d8f", "#e9c46a", "#8d99ae"
@@ -58,8 +59,8 @@ with st.sidebar.expander("Edit base values (days)"):
 A = Assumptions(procedures=procs, age_bands=ages, diabetes=dm, cardiac_history=ch,
                 bmi_preset=preset, bmi_terms=bmi_terms)
 
-tab1, tab2, tab3, tab4 = st.tabs(["Patient calculator", "Scenario planner", "Upload a cohort",
-                                  "Evidence and method"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["Patient calculator", "Scenario planner", "Upload a cohort",
+                                        "Check against actual stays", "Evidence and method"])
 
 # ---------------------------------------------------------------- tab 1: one patient
 with tab1:
@@ -149,22 +150,8 @@ with tab3:
     up = st.file_uploader("Cohort CSV", type="csv")
     if up is not None:
         try:
-            df = pd.read_csv(up)
-            df.columns = [c.strip().lower() for c in df.columns]
-            missing = [c for c in template.columns if c not in df.columns]
-            if missing:
-                raise ValueError(f"Missing column(s): {', '.join(missing)}.")
-            truthy = {"1": True, "0": False, "yes": True, "no": False, "true": True, "false": False}
-            patients, problems = [], []
-            for i, r in df.iterrows():
-                try:
-                    flags = [truthy[str(r[c]).strip().lower().removesuffix(".0")]
-                             for c in ("diabetes", "cardiac_history")]
-                    p = Patient(str(r["procedure"]).strip(), float(r["age"]), flags[0], flags[1], float(r["bmi"]))
-                    estimate_los(p, A)
-                    patients.append(p)
-                except Exception as exc:
-                    problems.append(f"Row {i + 2}: {exc}")
+            records, problems = parse_cohort(pd.read_csv(up))
+            patients = [p for p, _ in records]
             if problems:
                 st.warning(f"{len(problems)} row(s) skipped. First issues: " + " | ".join(problems[:5]))
             if patients:
@@ -186,12 +173,72 @@ with tab3:
                     Bed_days_base=("expected_LOS_base", "sum")).round(2).reset_index()
                 st.dataframe(by_proc, hide_index=True, width="stretch")
                 st.dataframe(detail, hide_index=True, width="stretch")
-                st.caption("These are the engine's estimates from the assumptions. They are not compared with actual stays.")
+                st.caption("These are the engine's estimates from the assumptions. To see how close they "
+                           "are to real stays, use the next tab.")
         except Exception as exc:
             st.error(f"Could not read the file. Check the columns and values. ({exc})")
 
-# ---------------------------------------------------------------- tab 4: evidence
+# ---------------------------------------------------------------- tab 4: check against actual stays
 with tab4:
+    st.write("Upload a cohort that includes the **actual length of stay** (column `actual_los`, in days) "
+             "to see how close the engine is. This is a check, not a calibration: the assumptions are not "
+             "changed. **Use anonymised or simulated data only.**")
+    chk_template = template.assign(actual_los=[1, 4, 3])
+    st.download_button("Download a template", chk_template.to_csv(index=False),
+                       "actual_stays_template.csv", "text/csv", key="dl_actual")
+    up2 = st.file_uploader("Cohort CSV with actual_los", type="csv", key="up_actual")
+    if up2 is not None:
+        try:
+            records, problems = parse_cohort(pd.read_csv(up2), need_actual=True)
+            if problems:
+                st.warning(f"{len(problems)} row(s) skipped. First issues: " + " | ".join(problems[:5]))
+            if records:
+                out = compare_with_actual(records, A)
+                if out["patients"] < 30:
+                    st.warning(f"Only {out['patients']} patients. With fewer than 30, treat these figures "
+                               "as a rough guide.")
+                k1, k2, k3 = st.columns(3)
+                k1.metric("Patients compared", out["patients"])
+                k2.metric("Mean actual LOS", f"{out['mean_actual']:.2f} days")
+                k3.metric("Mean engine estimate", f"{out['mean_predicted']:.2f} days")
+                k4, k5, k6 = st.columns(3)
+                k4.metric("Bias (estimate minus actual)", f"{out['bias']:+.2f} days",
+                          "engine overestimates" if out["bias"] > 0 else
+                          "engine underestimates" if out["bias"] < 0 else "no bias",
+                          delta_color="off")
+                k5.metric("Average error (MAE)", f"{out['mae']:.2f} days",
+                          help="Average size of the gap between estimate and actual, in days.")
+                k6.metric("Actual stays inside the range", f"{out['coverage_pct']:.0f}%",
+                          help="Share of patients whose actual stay fell between the engine's low and high "
+                               "values. It is not a statistical confidence level.")
+                res = pd.DataFrame(out["rows"])
+                fig = go.Figure()
+                for inside, colour, label in [(True, TEAL, "Inside range"), (False, AMBER, "Outside range")]:
+                    d = res[res["within_range"] == inside]
+                    if len(d):
+                        fig.add_trace(go.Scatter(
+                            x=d["actual"], y=d["base"], mode="markers", name=label, marker=dict(color=colour),
+                            error_y=dict(type="data", symmetric=False, array=d["high"] - d["base"],
+                                         arrayminus=d["base"] - d["low"], color=colour, thickness=1)))
+                top = max(res["actual"].max(), res["high"].max()) + 0.5
+                fig.add_trace(go.Scatter(x=[0, top], y=[0, top], mode="lines", name="Perfect match",
+                                         line=dict(color=GREY, dash="dot")))
+                fig.update_layout(title="Engine estimate against actual stay (bars show the low to high range)",
+                                  xaxis_title="Actual LOS (days)", yaxis_title="Engine estimate (days)", height=380)
+                st.plotly_chart(fig, width="stretch")
+                by_proc = res.groupby("procedure").agg(
+                    Patients=("actual", "size"), Mean_actual=("actual", "mean"), Mean_estimate=("base", "mean"),
+                    Bias=("error", "mean"), MAE=("error", lambda e: e.abs().mean()),
+                    Inside_range_pct=("within_range", lambda w: 100 * w.mean())).round(2).reset_index()
+                st.dataframe(by_proc, hide_index=True, width="stretch")
+                st.caption("Positive bias means the engine estimates longer stays than actually happened. A "
+                           "very high share inside the range can simply mean the range is wide. If the figures "
+                           "are far off, replace the base values in the sidebar with your unit's numbers.")
+        except Exception as exc:
+            st.error(f"Could not read the file. Check the columns and values. ({exc})")
+
+# ---------------------------------------------------------------- tab 5: evidence
+with tab5:
     st.subheader("How the calculation works")
     st.markdown("**Expected LOS = baseline for the procedure + age + diabetes + cardiac history + BMI**, "
                 "floored at zero. Each term has a low, base and high value, so the result is a range.")
@@ -217,4 +264,4 @@ with tab4:
         "**Limits.** Evidence is mostly US and registry data, so it may not match your hospital. "
         "Studies support the direction of the age, diabetes and cardiac-history effects but not "
         "their size in days. The tool is not calibrated on real stays: to use it for real planning, "
-        "compare its estimates with your own LOS data.")
+        "use the \"Check against actual stays\" tab to compare its estimates with your own LOS data.")
