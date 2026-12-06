@@ -4,7 +4,8 @@ import pytest
 
 from los_engine import (AGE_BANDS, BMI_PRESETS, NEUTRAL, ORIGINAL, PROCEDURES, CTO_REGISTRY,
                         TIER_NAMES, TIERS, Assumptions, Patient, age_band, calculate_bmi,
-                        classify_bmi, estimate_cohort, estimate_los, expected_los_for_mix)
+                        classify_bmi, compare_with_actual, estimate_cohort, estimate_los,
+                        expected_los_for_mix)
 
 ELECTIVE = "Elective PCI"
 STEMI = "Primary PCI (STEMI)"
@@ -197,3 +198,55 @@ def test_cto_registry_preset_is_labelled_direction_only():
     # The registry covers CTO-PCI only, so applying it to all PCI must not be labelled "published".
     for name in ("Overweight", "Obesity Class I", "Obesity Class III"):
         assert BMI_PRESETS[CTO_REGISTRY][name].evidence == "direction only"
+
+
+# ---------------------------------------------------------------- compare with actual stays
+def _stemi_patient():
+    return Patient(STEMI, 50, False, False, 22.0)  # engine says 3.6 days, range 2.5 to 4.0
+
+
+def test_compare_perfect_match():
+    out = compare_with_actual([(_stemi_patient(), 3.6)] * 4)
+    assert out["bias"] == 0 and out["mae"] == 0 and out["rmse"] == 0
+    assert out["coverage_pct"] == 100.0 and out["patients"] == 4
+
+
+def test_compare_bias_sign_is_predicted_minus_actual():
+    out = compare_with_actual([(_stemi_patient(), 2.6)] * 3)  # engine overestimates by 1 day
+    assert out["bias"] == 1.0 and out["mae"] == 1.0
+    out = compare_with_actual([(_stemi_patient(), 4.6)] * 3)  # engine underestimates by 1 day
+    assert out["bias"] == -1.0
+
+
+def test_compare_coverage_counts_actuals_inside_the_range():
+    recs = [(_stemi_patient(), 3.0), (_stemi_patient(), 10.0)]  # one inside 2.5 to 4.0, one outside
+    out = compare_with_actual(recs)
+    assert out["coverage_pct"] == 50.0
+    assert [r["within_range"] for r in out["rows"]] == [True, False]
+
+
+def test_compare_range_edges_count_as_inside():
+    out = compare_with_actual([(_stemi_patient(), 2.5), (_stemi_patient(), 4.0)])
+    assert out["coverage_pct"] == 100.0
+
+
+def test_compare_rmse_is_at_least_mae():
+    out = compare_with_actual([(_stemi_patient(), 1.0), (_stemi_patient(), 6.0)])
+    assert out["rmse"] >= out["mae"] > 0
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), 400, None])
+def test_compare_rejects_invalid_actual_los(bad):
+    with pytest.raises(ValueError):
+        compare_with_actual([(_stemi_patient(), bad)])
+
+
+def test_compare_needs_at_least_one_patient():
+    with pytest.raises(ValueError):
+        compare_with_actual([])
+
+
+def test_compare_uses_the_assumptions_it_is_given():
+    a = Assumptions(procedures={ELECTIVE: PROCEDURES[ELECTIVE], STEMI: PROCEDURES[STEMI].with_base(6.0)})
+    out = compare_with_actual([(_stemi_patient(), 3.6)], a)
+    assert out["mean_predicted"] == 6.0 and out["bias"] == 2.4
