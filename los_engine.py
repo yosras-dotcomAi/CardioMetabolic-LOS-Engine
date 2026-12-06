@@ -281,6 +281,39 @@ def expected_los_for_mix(shares: Dict[str, Dict[str, float]], diabetes_share: fl
     return tuple(round(v, 3) for v in out)  # type: ignore[return-value]
 
 
+def compare_with_actual(records: Iterable[Tuple[Patient, float]],
+                        assumptions: Assumptions | None = None) -> Dict[str, object]:
+    """Check the engine against actual stays (a check, not a calibration: nothing is refitted).
+
+    records = (patient, actual_los_days) pairs. Errors are predicted minus actual, so a
+    positive bias means the engine overestimates. Coverage is the share of patients whose
+    actual stay falls inside the engine's low-to-high range. It is NOT a confidence level.
+    """
+    rows = []
+    for patient, actual in records:
+        if actual is None or math.isnan(actual) or not (0 <= actual <= 365):
+            raise ValueError("Actual LOS must be a number between 0 and 365 days.")
+        r = estimate_los(patient, assumptions)
+        rows.append({"procedure": patient.procedure, "actual": float(actual),
+                     "low": r["low"], "base": r["base"], "high": r["high"],
+                     "error": round(r["base"] - actual, 2),
+                     "within_range": r["low"] <= actual <= r["high"]})
+    if not rows:
+        raise ValueError("No patients to compare.")
+    n = len(rows)
+    errors = [row["error"] for row in rows]
+    return {
+        "patients": n,
+        "mean_actual": round(sum(r["actual"] for r in rows) / n, 2),
+        "mean_predicted": round(sum(r["base"] for r in rows) / n, 2),
+        "bias": round(sum(errors) / n, 2),
+        "mae": round(sum(abs(e) for e in errors) / n, 2),
+        "rmse": round(math.sqrt(sum(e * e for e in errors) / n), 2),
+        "coverage_pct": round(100 * sum(r["within_range"] for r in rows) / n, 1),
+        "rows": rows,
+    }
+
+
 if __name__ == "__main__":
     print("=== LOS calculator: demo (illustrative patient) ===")
     demo = Patient("Primary PCI (STEMI)", age=71, diabetes=True, cardiac_history=True, bmi=33.4)
