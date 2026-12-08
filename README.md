@@ -13,6 +13,7 @@ Cath lab and bed managers need to estimate how many bed days a mix of patients w
 2. Estimates LOS for one patient from procedure type, age band, diabetes, prior cardiac history and BMI.
 3. Adds up a group of patients (or a case mix) into total bed days and the average number of beds occupied.
 4. Lets you edit every assumption and compare three BMI presets.
+5. Checks the estimates against actual stays from your own anonymised data: bias, average error and the share of stays that fall inside the range.
 
 **LOS = baseline for the procedure + age + diabetes + cardiac history + BMI**, floored at zero days. Each term has a low, base and high value.
 
@@ -43,10 +44,11 @@ Cohort of 6 patients: 16.2 bed days (range 9.2 to 23.4), mean LOS 2.7 days
 ```
 
 ## Interactive dashboard
-`app.py` is a Streamlit dashboard built on the same engine. It has four tabs:
+`app.py` is a Streamlit dashboard built on the same engine. It has five tabs:
 - **Patient calculator:** enter procedure, age, diabetes, cardiac history, weight and height to see the expected LOS, its range, and a bar chart of each factor coloured by evidence level.
 - **Scenario planner:** enter monthly admissions and a case mix to estimate bed days and the average number of beds occupied.
 - **Upload a cohort:** upload a CSV (a template can be downloaded in the app). Use anonymised or simulated data only.
+- **Check against actual stays:** upload a CSV that includes `actual_los` (days) to see the engine's bias, average error (MAE) and how many actual stays fall inside its range. This is a check, not a calibration: nothing is refitted.
 - **Evidence and method:** the sources behind each number and how the calculation works.
 
 Run it locally:
@@ -63,14 +65,16 @@ python los_engine.py
 pip install pytest
 pytest
 ```
-The test suite has 57 tests, including every BMI tier boundary and age band edge.
+The test suite has 78 tests, including every BMI tier boundary and age band edge, the comparison with actual stays and the CSV reader.
 
 ## Files
 | File | Purpose |
 |---|---|
 | `los_engine.py` | The calculation engine and all assumptions in one place |
 | `app.py` | Streamlit dashboard |
-| `test_engine.py` | Unit tests |
+| `cohort_io.py` | Reads cohort CSV files and reports bad rows clearly |
+| `test_engine.py` | Unit tests for the engine |
+| `test_cohort_io.py` | Unit tests for the CSV reader |
 | `requirements.txt` | Dependencies |
 | `CardioMetabolic_LOS_Engine.pptx` | Project slides (7 slides) |
 
@@ -82,7 +86,7 @@ The test suite has 57 tests, including every BMI tier boundary and age band edge
 ## Limitations
 - Only some values are published figures. Most effect sizes in days are assumptions.
 - The BMI evidence is observational and comes from CTO-PCI patients, so it does not prove cause and is extrapolated to other PCI.
-- The tool is not fitted to or tested against real outcomes.
+- The tool is not fitted to real outcomes. The "Check against actual stays" tab lets a unit test it on its own anonymised data, but no such check has been run in this repository.
 - Factors are treated as independent when estimating a case mix.
 
 ## Possible next step
